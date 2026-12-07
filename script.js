@@ -1,99 +1,191 @@
 // ============================================================
 // CONEXÃO COM O SUPABASE
 // ============================================================
-// Guardamos o endereço do nosso projeto Supabase
-const SUPABASE_URL =
-"https://nmxftsitxrnifnujtgsc.supabase.co";
-// Guardamos a chave pública do projeto
-const SUPABASE_ANON_KEY =
-"sb_publishable_eNArJyf90Ha9Wkn9l5yd7A_KQ0yrEKw";
-// Criamos um cliente para conversar com o Supabase
-const supabaseClient = supabase.createClient(
-SUPABASE_URL,
-SUPABASE_ANON_KEY
-);
+
+// Endereço do projeto Supabase
+const SUPABASE_URL = "https://sumgriihczgtshwdorjv.supabase.co";
+
+// Chave pública do projeto
+// Pegue em: Project Settings -> API Keys -> "Publishable key" (sb_publishable_...)
+const SUPABASE_ANON_KEY = "sb_publishable_X9on4HQCtK6yeTjnE4Tn9g_D2FNUsKm";
+
+// Cliente para conversar com o Supabase
+const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// Nomes de tabela tentados em ordem (a apostila usa "produtoV";
+// o painel do Supabase mostra "produto")
+const TABELAS = ["produto", "produtoV"];
+
 // ============================================================
-// PEGAR UM ELEMENTO DO HTML
+// ELEMENTOS DO HTML
 // ============================================================
-// Procuramos no HTML o elemento que possui:
-// id="listaProdutos"
 const listaProdutos = document.getElementById("listaProdutos");
+const campoBusca = document.getElementById("campoBusca");
+const filtros = document.getElementById("filtros");
+const contador = document.getElementById("contador");
+const aviso = document.getElementById("aviso");
+
+// Estado da tela
+let todosProdutos = [];
+let categoriaAtiva = "Todos";
+let termoBusca = "";
+
+// Produtos de exemplo, usados só se o banco não responder
+const DEMO = [
+  { id: 1, nome: "Smartphone", descricao: "eletronico", categoria: "Eletrônicos" },
+  { id: 2, nome: "Fone de ouvido", descricao: "eletronico", categoria: "Eletrônicos" },
+  { id: 3, nome: "Smartwatch", descricao: "eletronico", categoria: "Eletrônicos" },
+  { id: 4, nome: "Liquidificador", descricao: "cozinha", categoria: "Casa e cozinha" },
+  { id: 5, nome: "Cafeteira", descricao: "cozinha", categoria: "Casa e cozinha" },
+  { id: 6, nome: "Air fryer", descricao: "cozinha", categoria: "Casa e cozinha" }
+];
+
 // ============================================================
-// FUNÇÃO PARA CARREGAR OS PRODUTOS
+// FUNÇÕES AUXILIARES
 // ============================================================
-// Criamos uma função chamada carregarProdutos
-//
-// O async indica que essa função fará uma operação
-// que depende de uma resposta externa, neste caso,
-// o banco de dados.
+
+// Evita que texto vindo do banco seja interpretado como HTML
+function esc(valor) {
+  return String(valor ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Escolhe um emoji para quando o produto não tem foto
+function emojiDoProduto(p) {
+  const t = `${p.nome} ${p.categoria}`.toLowerCase();
+  if (t.includes("smartphone") || t.includes("celular")) return "📱";
+  if (t.includes("fone")) return "🎧";
+  if (t.includes("watch") || t.includes("relógio")) return "⌚";
+  if (t.includes("liquidificador")) return "🥤";
+  if (t.includes("cafeteira") || t.includes("café")) return "☕";
+  if (t.includes("fryer") || t.includes("fritadeira")) return "🍟";
+  if (t.includes("notebook") || t.includes("computador")) return "💻";
+  if (t.includes("eletr")) return "🔌";
+  if (t.includes("cozinha") || t.includes("casa")) return "🏠";
+  return "📦";
+}
+
+function formatarPreco(valor) {
+  if (valor === null || valor === undefined || valor === "") return "";
+  const n = Number(valor);
+  if (Number.isNaN(n)) return "";
+  return "R$ " + n.toFixed(2).replace(".", ",");
+}
+
+// ============================================================
+// BUSCAR OS PRODUTOS NO SUPABASE
+// ============================================================
 async function carregarProdutos() {
-// Acessamos a tabela produtoV
-// e pedimos todas as colunas.
-//
-// O await faz o JavaScript esperar
-// a resposta do Supabase.
-const { data, error } = await supabaseClient
-.from("produtoV")
-.select("*");
-// Se ocorreu algum erro...
-if (error) {
-// Mostramos o erro no console
-console.error(
-"Erro ao buscar produtos:",
-error
-);
-// Paramos a execução da função
-return;
+  // Mostra "esqueletos" enquanto carrega
+  listaProdutos.innerHTML = '<div class="skeleton"></div>'.repeat(6);
+
+  for (const tabela of TABELAS) {
+    const { data, error } = await supabaseClient.from(tabela).select("*");
+
+    if (!error) {
+      console.log(`Dados da tabela ${tabela}:`, data);
+      // Remove espaços e quebras de linha sobrando nos textos (ex.: "Smartphone\n")
+      todosProdutos = (data || []).map(p => {
+        const limpo = {};
+        for (const [chave, valor] of Object.entries(p)) {
+          limpo[chave] = typeof valor === "string" ? valor.trim() : valor;
+        }
+        return limpo;
+      });
+      montarFiltros();
+      renderizar();
+      return;
+    }
+    console.warn(`Tabela ${tabela} falhou:`, error.message);
+  }
+
+  // Nenhuma tabela respondeu: usa demonstração e avisa
+  aviso.hidden = false;
+  aviso.textContent =
+    "Não consegui ler o banco (confira o nome da tabela e a policy RLS de SELECT). " +
+    "Mostrando produtos de demonstração.";
+  todosProdutos = DEMO;
+  montarFiltros();
+  renderizar();
 }
-// Mostramos os dados recebidos
-// no console do navegador.
-console.log(data);
-// ========================================================
-// MOSTRAR OS PRODUTOS NA PÁGINA
-// ========================================================
-// Para cada produto encontrado...
-data.forEach(produto => {
-// Adicionamos um novo card dentro
-// do elemento listaProdutos.
-listaProdutos.innerHTML += `
-<div class="card">
-<!-- Imagem do produto -->
-<img
-src="${produto.imagem_url}"
-alt="${produto.titulo}"
->
-<div class="card-conteudo">
-<!-- Nome do produto -->
-<h2>
-${produto.nome}
-</h2>
-<!-- Descrição -->
-<p class="descricao">
-${produto.descricao || ""}
-</p>
-<!-- Preço -->
-<p class="preco">
-R$ ${Number(produto.preco)
-.toFixed(2)
-.replace(".", ",")}
-</p>
-<!-- Categoria -->
-<p class="info">
-<strong>Categoria:</strong>
-${produto.categoria || ""}
-</p>
-<!-- Cidade -->
-<p class="info">
-<strong>Cidade:</strong>
-${produto.cidade || ""}
-</p>
-<!-- Condição do produto -->
-<span class="condicao">
-${produto.condicao || ""}
-</span>
-</div>
-</div>
-`;
-});
-}
+
 // ============================================================
+// FILTROS POR CATEGORIA
+// ============================================================
+function montarFiltros() {
+  const categorias = [
+    "Todos",
+    ...new Set(todosProdutos.map(p => p.categoria).filter(Boolean))
+  ];
+
+  filtros.innerHTML = categorias
+    .map(c => `<button class="chip ${c === categoriaAtiva ? "ativo" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`)
+    .join("");
+}
+
+filtros.addEventListener("click", e => {
+  const botao = e.target.closest(".chip");
+  if (!botao) return;
+  categoriaAtiva = botao.dataset.cat;
+  montarFiltros();
+  renderizar();
+});
+
+campoBusca.addEventListener("input", e => {
+  termoBusca = e.target.value.trim().toLowerCase();
+  renderizar();
+});
+
+// ============================================================
+// MOSTRAR OS PRODUTOS NA PÁGINA
+// ============================================================
+function renderizar() {
+  const visiveis = todosProdutos.filter(p => {
+    const bateCategoria = categoriaAtiva === "Todos" || p.categoria === categoriaAtiva;
+    const texto = [p.nome, p.descricao, p.categoria, p.cidade].join(" ").toLowerCase();
+    return bateCategoria && texto.includes(termoBusca);
+  });
+
+  contador.textContent = `${visiveis.length} ${visiveis.length === 1 ? "item" : "itens"}`;
+
+  if (visiveis.length === 0) {
+    listaProdutos.innerHTML = '<p class="vazio">Nenhum produto encontrado 😕</p>';
+    return;
+  }
+
+  listaProdutos.innerHTML = visiveis.map((p, i) => {
+    const preco = formatarPreco(p.preco);
+
+    // A coluna da sua tabela se chama img_url (imagem_url fica como alternativa)
+    const foto = p.img_url || p.imagem_url;
+
+    const midia = foto
+      ? `<img src="${esc(foto)}" alt="${esc(p.nome)}" loading="lazy" referrerpolicy="no-referrer"
+              onerror="this.outerHTML='<div class=&quot;placeholder&quot;>${emojiDoProduto(p)}</div>'">`
+      : `<div class="placeholder">${emojiDoProduto(p)}</div>`;
+
+    return `
+      <article class="card" style="animation-delay:${i * 60}ms">
+        <div class="card-midia">
+          ${midia}
+          ${p.categoria ? `<span class="selo">${esc(p.categoria)}</span>` : ""}
+        </div>
+        <div class="card-conteudo">
+          <h2>${esc(p.nome)}</h2>
+          ${p.descricao ? `<p class="descricao">${esc(p.descricao)}</p>` : ""}
+          ${p.cidade ? `<p class="info"><strong>Cidade:</strong> ${esc(p.cidade)}</p>` : ""}
+          ${p.condicao ? `<span class="condicao">${esc(p.condicao)}</span>` : ""}
+          ${preco ? `<p class="preco">${preco}</p>` : ""}
+        </div>
+      </article>`;
+  }).join("");
+}
+
+// ============================================================
+// EXECUÇÃO
+// ============================================================
+carregarProdutos();
